@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SOLD TO THE HAMMER — the hammer is auctioned every end</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #10263f; height: 100%; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; width: 1280px; height: 480px; max-width: 100vw; }
+</style>
+</head>
+<body>
+<canvas id="game" width="1280" height="480"></canvas>
+<script src="js/data.js"></script>
+<script src="js/physics.js"></script>
+<script src="js/auction.js"></script>
+<script src="js/ai-skips.js"></script>
+<script src="js/render.js"></script>
+<script src="js/match.js"></script>
+<script>
+'use strict';
+// SOLD TO THE HAMMER — curling whole and traditional, one law added:
+// before every end the hammer (last stone) is auctioned for points.
+// Controls: auction — keys 2/3/4 raise, P pass. Aim — mouse. Weight — hold
+// and release SPACE or mouse. Sweep — hold S (bend left) / D (bend right)
+// while your stone slides. N — next end after the tally.
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const params = new URLSearchParams(location.search);
+const scene = params.get('scene');
+let state = scene ? stageScene(scene) : newMatch(0, 0);
+let charging = false, chargeStart = 0, sweepSide = 0, aiTimer = 0, last = performance.now();
+
+canvas.addEventListener('mousemove', e => {
+  const r = canvas.getBoundingClientRect();
+  state.aimX = (e.clientX - r.left) * 1280 / r.width;
+  state.aimY = (e.clientY - r.top) * 480 / r.height;
+});
+function press() {
+  if (state.phase === 'aim') { charging = true; chargeStart = performance.now(); }
+}
+function release() {
+  if (state.phase === 'aim' && charging) {
+    charging = false;
+    const held = Math.min(1, (performance.now() - chargeStart) / 1400);
+    state.banner = null;
+    deliver(state, 'you', state.aimX, state.aimY, 0.3 + held * 0.7);
+  }
+}
+canvas.addEventListener('mousedown', press);
+addEventListener('mouseup', release);
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (state.phase === 'auction') {
+    if (k >= '2' && k <= '4') playerBid(state, Number(k));
+    if (k === 'p') playerBid(state, 0);
+  }
+  if (k === ' ' && state.phase === 'aim') press();
+  if (k === 's') sweepSide = -1;
+  if (k === 'd') sweepSide = 1;
+  if (k === 'n' && state.phase === 'tally') nextEnd(state);
+});
+addEventListener('keyup', e => {
+  const k = e.key.toLowerCase();
+  if (k === ' ') release();
+  if (k === 's' || k === 'd') sweepSide = 0;
+});
+
+function frame(now) {
+  const dt = Math.min(0.033, (now - last) / 1000);
+  last = now;
+  state.time += dt;
+  if (charging) state.weight = 0.3 + Math.min(1, (now - chargeStart) / 1400) * 0.7;
+  if (state.phase === 'ai') {
+    aiTimer += dt;
+    if (aiTimer > 1.1) {
+      aiTimer = 0;
+      const call = callShot(state, 'rival');
+      state.liveCall = call.call;
+      const plan = planDelivery(state, 'rival', call.call, state.rng);
+      state.banner = state.rival.short + ' CALLS ' + call.call + ' ' + call.pct + '%';
+      deliver(state, 'rival', plan.tx, plan.ty, plan.weight);
+    }
+  }
+  if (state.phase === 'slide') {
+    const live = state.stones.find(s => s.isLive);
+    const sweeping = live && live.team === 'you' ? sweepSide : (live && live.moving ? 1 : 0);
+    state.sweepMeter = sweeping !== 0 ? Math.min(1, state.sweepMeter + dt * 2) : Math.max(0, state.sweepMeter - dt * 2);
+    const stillMoving = stepAll(state.stones, dt, sweeping, state.arena);
+    for (const s of state.stones) if (s.hitFlash > 0) s.hitFlash = Math.max(0, s.hitFlash - dt * 3);
+    if (!stillMoving) afterStone(state);
+  }
+  render(ctx, state);
+  requestAnimationFrame(frame);
+}
+render(ctx, state);
+if (!scene) requestAnimationFrame(frame);
+</script>
+</body>
+</html>
